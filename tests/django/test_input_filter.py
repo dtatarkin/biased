@@ -1,17 +1,76 @@
 import pytest
 from django.contrib.admin import AdminSite, ModelAdmin
 from django.contrib.auth.models import User
+from django.db import connection, models
 from django.db.models import Q
 from django.http import HttpRequest
+from django.test import RequestFactory
 
 from biased.django.filters.entity_filter import ValueType, _parse_value
-from biased.django.filters.input_filter import IntFieldInputFilter
+from biased.django.filters.input_filter import InputFilter, IntFieldInputFilter
 
 
 class UserIdFilter(IntFieldInputFilter):
     title = "user"
     parameter_name = "user_id"
     field_name = "id"
+
+
+class Member(models.Model):
+    name = models.CharField(max_length=32)
+    is_staff = models.BooleanField(default=False)
+
+    class Meta:
+        app_label = "biased_django"
+
+
+class MemberIdFilter(IntFieldInputFilter):
+    title = "member"
+    parameter_name = "member_id"
+    field_name = "id"
+
+
+class MemberAdmin(ModelAdmin):
+    list_display = ("name", "is_staff")
+    list_filter = (MemberIdFilter, "is_staff")
+    search_fields = ("name",)
+
+
+@pytest.fixture
+def member_table():
+    with connection.schema_editor() as editor:
+        editor.create_model(Member)
+    yield
+    with connection.schema_editor() as editor:
+        editor.delete_model(Member)
+
+
+@pytest.mark.usefixtures("member_table")
+def test_apply_form_carries_every_parameter_but_its_own_the_page_and_the_error():
+    query = (
+        "q=ann&o=1&_facets=True&_popup=1&_to_field=id&p=2&e=1"
+        "&is_staff__exact=1&name=a&name=b&member_id=5"
+    )
+    request = RequestFactory().get(f"/admin/biased_django/member/?{query}")
+    # An unsaved active superuser holds every permission without a table.
+    request.user = User(is_active=True, is_superuser=True)
+    changelist = MemberAdmin(Member, AdminSite()).get_changelist_instance(request)
+    (input_filter,) = (f for f in changelist.filter_specs if isinstance(f, InputFilter))
+
+    query_parts = next(iter(input_filter.choices(changelist)))["query_parts"]
+
+    assert sorted(query_parts) == sorted(
+        [
+            ("q", "ann"),
+            ("o", "1"),
+            ("_facets", "True"),
+            ("_popup", "1"),
+            ("_to_field", "id"),
+            ("is_staff__exact", "1"),
+            ("name", "a"),
+            ("name", "b"),
+        ]
+    )
 
 
 @pytest.fixture

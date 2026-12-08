@@ -42,9 +42,13 @@ class InputFilter(SimpleListFilter):
         # Grab only the "all" option.
         all_choice = next(super().choices(changelist))
         # The input filter's template reads this key; the stubs' TypedDict omits it.
+        # Submitting the form replaces the query string, so it carries every
+        # parameter Django keeps across changelist links: ``filter_params``,
+        # which drops only the page and the error flag. ``get_filters_params()``
+        # would also drop search, ordering, facets and the popup state.
         all_choice["query_parts"] = (  # type: ignore[typeddict-unknown-key]  # ty: ignore[invalid-key]
             (k, v)
-            for k, values in changelist.get_filters_params().items()
+            for k, values in changelist.filter_params.items()
             for v in values
             if k != self.parameter_name
         )
